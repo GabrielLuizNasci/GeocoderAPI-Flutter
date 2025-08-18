@@ -38,5 +38,6 @@ class NominatinService {
       }
       return null;
     }
+    return null;
   }
 }

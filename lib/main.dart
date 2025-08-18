@@ -1,6 +1,7 @@
 import 'dart:async';
-
+import 'package:aula4_geocoder_api/models/estado_result.dart';
 import 'package:aula4_geocoder_api/models/geocode_result.dart';
+import 'package:aula4_geocoder_api/services/estado_service.dart';
 import 'package:aula4_geocoder_api/services/nominatin_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -42,11 +43,14 @@ class HomePage extends StatefulWidget{
 class _HomePageState extends State<HomePage> {
   Timer? _debounce;
   GeocodeResult? geocodeResult;
+  List<EstadoResult> _estados = [];
+  final EstadoService _estadoService = EstadoService();
   final _searchController = TextEditingController();
 
   @override
   void initState() {
     super.initState();
+    _loadEstados();
 
     _searchController.addListener(() {
       if(_searchController.text.isEmpty) {
@@ -62,6 +66,19 @@ class _HomePageState extends State<HomePage> {
     _searchController.dispose();
     _debounce?.cancel();
     super.dispose();
+  }
+
+  void _loadEstados() async {
+    try {
+      final estados = await _estadoService.fetchAll();
+      if (mounted) {
+        setState(() {
+          _estados = estados;
+        });
+      }
+    } catch (e) {
+      debugPrint('Erro ao carregar estados: $e');
+    }
   }
 
   void _onSearchChanged(String? query) {
@@ -135,7 +152,10 @@ class _HomePageState extends State<HomePage> {
                         Navigator.push(
                           context,
                           MaterialPageRoute(
-                            builder: (context) => MapPage(geocodeResult: geocodeResult!),
+                            builder: (context) => MapPage(
+                              geocodeResult: geocodeResult!,
+                              estados: _estados,
+                            ),
                           ),
                         );
                       }, 
@@ -179,15 +199,20 @@ class _HomePageState extends State<HomePage> {
 
 class MapPage extends StatefulWidget{
   final GeocodeResult geocodeResult;
+  final List<EstadoResult> estados;
 
-  const MapPage({super.key, required this.geocodeResult});
+  const MapPage({
+    super.key, 
+    required this.geocodeResult, 
+    required this.estados
+  });
 
   @override
   State<MapPage> createState() => _MapPageState();
 }
 
 class _MapPageState extends State<MapPage> {
-  double currentZoom = 12.0;
+  double currentZoom = 5.0;
   MapController mapController = MapController();
 
   @override
@@ -200,37 +225,14 @@ class _MapPageState extends State<MapPage> {
         mapController: mapController,
         options: MapOptions(
           initialCenter: getLatLong(),
+          initialZoom: currentZoom,
         ),
         children: [
           TileLayer(
             urlTemplate: 'https://basemaps.cartocdn.com/rastertiles/light_all/{z}/{x}/{y}.png',
             userAgentPackageName: 'br.edu.fema',
           ),
-          MarkerLayer(markers: [
-            Marker(
-              point: getLatLong(), 
-              child: GestureDetector(
-                onTap: () {
-                  showDialog(
-                    context: context, 
-                    builder: (context) => AlertDialog(
-                      title: Text("Detalhes"),
-                      content: Text(widget.geocodeResult.address.toString()),
-                      actions: [
-                        TextButton(
-                          onPressed: () => Navigator.pop(context), 
-                          child: Text('Fechar'))
-                      ],
-                    ));
-                },
-                child: Icon(
-                Icons.location_pin, 
-                size: 48, 
-                color: Colors.red,
-              ),
-              )
-            )
-          ])
+          MarkerLayer(markers: _buildMarkers())
       ]),
       floatingActionButton: Column(
         mainAxisAlignment: MainAxisAlignment.end,
@@ -248,7 +250,6 @@ class _MapPageState extends State<MapPage> {
             backgroundColor: Colors.grey,
             child: Icon(Icons.zoom_out_outlined),
           ),
-          SizedBox(height: 12.0),
           FloatingActionButton(
             heroTag: 'zooomRestore',
             onPressed: () => zoomRestore(),
@@ -260,6 +261,73 @@ class _MapPageState extends State<MapPage> {
     );  
   }
   
+  List<Marker> _buildMarkers() {
+    // Marcador para a busca original
+    final searchMarker = Marker(
+        point: getLatLong(),
+        child: Tooltip(
+          message: widget.geocodeResult.displayName,
+          child: GestureDetector(
+            onTap: () {
+              showDialog(
+                  context: context,
+                  builder: (context) => AlertDialog(
+                        title: Text("Detalhes da Busca"),
+                        content: Text(widget.geocodeResult.displayName),
+                        actions: [
+                          TextButton(
+                              onPressed: () => Navigator.pop(context),
+                              child: Text('Fechar'))
+                        ],
+                      ));
+            },
+            child: Icon(
+              Icons.location_pin,
+              size: 48,
+              color: Colors.red,
+            ),
+          ),
+        ));
+
+    // Marcadores para os estados
+    final stateMarkers = widget.estados.map((estado) {
+      return Marker(
+        point: LatLng(estado.latitude, estado.longitude),
+        child: Tooltip(
+          message: estado.nome,
+          child: GestureDetector(
+            onTap: () {
+              showDialog(
+                  context: context,
+                  builder: (context) => AlertDialog(
+                        title: Text("Detalhes do Estado"),
+                        content: Text("Nome: ${estado.nome}\nUF: ${estado.uf}"),
+                        actions: [
+                          TextButton(
+                              onPressed: () => Navigator.pop(context),
+                              child: Text('Fechar'))
+                        ],
+                      ));
+            },
+            child: Icon(
+              Icons.location_pin,
+              size: 36,
+              color: _generateColorForState(estado),
+            ),
+          ),
+        ),
+      );
+    }).toList();
+
+    return [searchMarker, ...stateMarkers];
+  }
+
+  Color _generateColorForState(EstadoResult estado) {
+    // Gera uma cor única e consistente para cada estado usando o hashCode do nome.
+    // A operação `| 0xFF000000` garante que a cor seja totalmente opaca.
+    return Color(estado.nome.hashCode | 0xFF000000);
+  }
+
   LatLng getLatLong() {
     return LatLng(
       double.parse(widget.geocodeResult.latitude),
@@ -278,7 +346,7 @@ class _MapPageState extends State<MapPage> {
   }
 
   void zoomRestore(){
-    currentZoom = 12.0;
+    currentZoom = 5.0;
     update();
   }
 
